@@ -1,68 +1,54 @@
 # LocalSend 词典笔版
 
-把 [LocalSend](https://github.com/localsend/localsend) 移植到网易有道词典笔（iot_miniapp_sdk 小程序宿主）的互传应用。与官方 LocalSend v2 协议（含新版 1.18.x 的 rustls 强制 TLS 1.3 + mTLS）兼容，支持双向发现、双向互传。
+把 [LocalSend](https://github.com/localsend/localsend) 移植到网易有道词典笔的互传应用：同一个 Wi-Fi 下，词典笔和手机、电脑互相发现、互相收发文件，不插线、不登录、不经过任何服务器。
 
-- 当前版本：**v1.10.0**
-- 两个机型（同一套逻辑层，两套 UI，构建期按机型注入）：
+与官方 LocalSend v2 协议（1.18.x 的 TLS 1.3 + 双向证书校验）兼容，传输全程加密，文件点对点直传，不出局域网。
 
-| 系列 | 屏幕 | 布局 | APPID |
-|---|---|---|---|
-| **Space** | 568×1210 竖屏（现机） | 上中下（header/列表/footer） | `8010001822789980` |
-| **X** | 240×320 面板横置（横屏，绘制区约 320×240） | 首页三栏：左=刷新/接收记录，中=设备列表，右=LocalSend/设置/日志 | `8010001822789981` |
+## 支持的机型
 
-## 目录结构
+| 机型 | 屏幕 | 布局 |
+|---|---|---|
+| Space | 568×1210 竖屏 | 上中下：标题 / 文件列表 / 操作栏 |
+| X | 320×240 横屏 | 三栏：刷新与记录 / 设备列表 / 设置与日志 |
+| S 系列（S6P 等） | 800×268 横窄条 | 横向紧凑布局 |
+| A 系列（A6P / A7 / A7P） | 640×260 横屏 | 横向紧凑布局 |
 
-```
-youdao-localsend/
-├── README.md / docs/        # 本文件 + 开发文档
-│   ├── DEVELOPMENT.md       # ⭐ 开发文档：协议实测、架构、构建坑清单、调试手段、硬约束
-│   ├── CHANGELOG.md         # 版本开发日志（每版更新了啥、解决了啥）
-│   └── localsend-porting-guide.md
-├── env/                     # 环境（勿改动）
-│   ├── iot_miniapp_sdk-master/   # 官方 SDK；apps/localsend/ 为构建工作区，resources/presetpkgs/ 放产物
-│   └── toolchain/                # Linaro aarch64 交叉编译器（Windows 可直跑）
-├── src/                     # 源码
-│   ├── core/app.core.js     # 逻辑层（协议层/service/注册段，两机型共用；版本号在此）
-│   ├── ui-space/            # Space 系列 UI（theme.js + pages.js）
-│   ├── ui-x/                # X 系列 UI（横屏三栏）
-│   ├── native/              # C 模块（libjsapi_localsend.c + 自签证书头，两机型共用）
-│   └── assets/              # 打包资源（图标、libjsapi_bridge.so 等）
-├── tools/
-│   ├── build.py             # ⭐ 一键构建脚本
-│   ├── amr/                 # dump.exe（JS→字节码）+ pack_amr.py（打包 .amr）
-│   ├── tls/                 # mbedTLS 3.6.4 源码 + 静态库
-│   └── debug/               # mock_localsend.py（本机模拟对端抓包）、tls_probe.py
-├── build/                   # 构建产物（.so），可随时清
-└── ref/                     # 参考资料（预留）
-```
+四个机型共用同一套协议逻辑，UI 按机型单独注入，安装包不通用，下载时请认准自己的机型。
 
-## 编译
+## 下载与安装
 
-环境：Windows + Python 3，SDK 与工具链已内置于 `env/`，无需额外安装。
+- 主站：**https://pen.mcbill.top/ydls/**
+- 直链格式：`https://pen.mcbill.top/ydls/app/<机型>/localsend_v<版本>.amr`
 
-```powershell
-cd youdao-localsend
+首次安装：下载对应机型的 `.amr` 安装包，用你现有的方式装到笔上即可。
 
-python tools\build.py                          # Space 系列（默认），版本沿用并提醒
-python tools\build.py --model x                # X 系列
-python tools\build.py --ver 1.10.1 --install   # 指定版本号 + 构建后 adb 装机
-```
+装好之后不用再手动下载：应用每天自动检查一次更新，优先走主站，失败自动回落本仓库的 raw 直链，检测到新版本会自动下载安装。
 
-- `--ver`：严格 `X.X.X` 格式；省略则沿用现版本（脚本会醒目提醒 bump）
-- `--model space|x`：选择 UI 系列与 APPID（默认 space）
-- `--install`：adb 推送并安装（adb 取自 `PenCheck\bin\adb.exe`，需已连接设备）
+## 关于这个仓库
 
-构建五步链（脚本自动完成）：①版本/日期填充 → ②组装 app.js（core 两个标记位注入对应 ui 目录）→ ③gcc 交叉编译 .so（mbedTLS 静态链入）→ ④dump.exe 编字节码 → ⑤pack_amr.py 打包。产物在 `env\iot_miniapp_sdk-master\resources\presetpkgs\<APPID>.amr`。
-
-细节与坑清单（漏 dump.exe、`-Bsymbolic`、PSA 随机数等——逐条都是真机踩出来的）见 [DEVELOPMENT.md 第 4 节](docs/DEVELOPMENT.md)。
-
-## 运行时文件（笔端）
-
-自有文件全部收在 `/userdisk/localsend/` 下：
+这里**只放安装包和版本表，不含源码**（源码不公开）：
 
 ```
-/userdisk/localsend/
-├── （接收的文件）
-├── data/prefs.conf      # 设置（别名/PIN/主题/日志/TLS）
-└── tmp/                 # 运行临时文件（日志、fd 表）
+app/<机型>/localsend_v<版本>.amr     # 安装包，机型 = space / x / s / a
+latestversion.txt                    # 版本表，设备轮询用
 ```
+
+本仓库同时充当**备用更新源**：主站发版后会通过 GitHub API 自动同步到这里，历史版本保留不删，方便回滚和留档。
+
+国内访问 GitHub raw 较慢时，可在 raw 地址前拼 `https://gh-proxy.com/` 之类的加速前缀。
+
+## 当前版本
+
+v2.8.0（四个机型同一版本号），版本表：
+
+```json
+{"space":"2.8.0";"x":"2.8.0";"s":"2.8.0";"a":"2.8.0"}
+```
+
+## 授权说明
+
+使用需要设备授权：客户端首次启动会把设备 SN 报给云端，换回一份用 Ed25519 签名、绑定 SN 的授权包，客户端用内置公钥**本地验签**，所以断网也能正常用。查看套餐、续费入口都在主站。
+
+## 许可
+
+基于 [LocalSend](https://github.com/localsend/localsend)（GPL-3.0）移植，仅针对有道词典笔的屏幕形态与硬件性能做了适配。
